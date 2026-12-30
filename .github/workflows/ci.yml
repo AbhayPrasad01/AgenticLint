@@ -28,7 +28,7 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t mcp-code-review-agent .
+      - run: docker build -t agenticlint .
 
   eval:
     # Runs the 30-case evaluation against the real Claude API on every push to main.

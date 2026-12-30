@@ -22,12 +22,12 @@ sudo apt-get install -y caddy
 ## 3. Run the service
 
 ```bash
-git clone https://github.com/vkxr/mcp-code-review-agent.git && cd mcp-code-review-agent
+git clone https://github.com/AbhayPrasad01/AgenticLint.git && cd AgenticLint
 cp .env.example .env && nano .env           # fill in keys and secrets
-docker build -t review-agent .
+docker build -t agenticlint .
 docker volume create review-data
-docker run -d --name review-agent --restart unless-stopped \
-  --env-file .env -v review-data:/data -p 127.0.0.1:8000:8000 review-agent
+docker run -d --name agenticlint --restart unless-stopped \
+  --env-file .env -v review-data:/data -p 127.0.0.1:8000:8000 agenticlint
 curl localhost:8000/health
 ```
 
@@ -69,7 +69,7 @@ curl -H "$H" -H "Content-Type: application/json" -d '{"approved": true}' \
 ## Updating
 
 ```bash
-git pull && docker build -t review-agent . && docker rm -f review-agent && <the docker run command above>
+git pull && docker build -t agenticlint . && docker rm -f agenticlint && <the docker run command above>
 ```
 
 Pending reviews survive restarts because graph state is checkpointed to SQLite on the `review-data` volume.

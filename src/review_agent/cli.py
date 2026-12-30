@@ -53,7 +53,10 @@ def cmd_review(args: argparse.Namespace) -> int:
 
     if "__interrupt__" in state:  # waiting for a human decision
         print_review(state["review"])
-        answer = input("\nPost this review to GitHub? [y/N] ").strip().lower()
+        try:
+            answer = input("\nPost this review to GitHub? [y/N] ").strip().lower()
+        except EOFError:
+            answer = "n"
         state = graph.invoke(Command(resume={"approved": answer == "y"}), config)
     else:
         print_review(state["review"])

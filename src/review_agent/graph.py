@@ -22,9 +22,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, TypedDict
 
+# pyrefly: ignore[missing-import]
 import anthropic
+# pyrefly: ignore[missing-import]
 import httpx
+# pyrefly: ignore[missing-import]
 from langgraph.graph import END, START, StateGraph
+# pyrefly: ignore[missing-import]
 from langgraph.types import RetryPolicy, interrupt
 
 from .diff import number_diff_lines, parse_unified_diff
@@ -134,7 +138,6 @@ def build_graph(deps: Deps, checkpointer=None):
             prompt=f"Changed files: {state['changed_files']}\n\n<diff>\n{numbered}\n</diff>",
             output_model=Plan,
             tools=[read_file_tool],
-            max_tokens=2048,
         )
         return {"plan": plan.model_dump(), "usage": usage}
 

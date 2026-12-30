@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+# pyrefly: ignore[missing-import]
 import httpx
 
 from .diff import parse_unified_diff

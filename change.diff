@@ -1,0 +1,15 @@
+--- a/app/users.py
++++ b/app/users.py
+@@ -5,3 +5,12 @@
+ 
+ def get_conn():
+     return sqlite3.connect(DB_PATH)
++
++
++def find_user_by_email(email: str):
++    conn = get_conn()
++    try:
++        cur = conn.execute(f"SELECT id, name, email FROM users WHERE email = '{email}'")
++        return cur.fetchone()
++    finally:
++        conn.close()

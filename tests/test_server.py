@@ -28,13 +28,14 @@ def env(tmp_path, monkeypatch):
         workspaces.setdefault(key, LocalWorkspace(diff=DIFF, files={"app/db.py": AFTER}))
         return workspaces[key]
 
-    client = FakeClient({
+    fake_client = FakeClient({
         "planning agent": [[tool_use("submit_result", {"files": [], "focus_areas": []})]] * 2,
         "senior engineer": [[tool_use("submit_result", {"findings": [FINDING]})]] * 2,
         "lead reviewer": [[tool_use("submit_result", {"summary": "s", "comments": [FINDING]})]] * 2,
     })
-    app = create_app(workspace_factory=factory, client=client, db_path=str(tmp_path / "r.sqlite"))
-    return TestClient(app), workspaces
+    app = create_app(workspace_factory=factory, client=fake_client, db_path=str(tmp_path / "r.sqlite"))
+    with TestClient(app) as http_client:
+        yield http_client, workspaces
 
 
 def pr_event(number=7, action="opened") -> bytes:
@@ -65,10 +66,13 @@ def test_ignores_other_events(env):
     assert r.status_code == 202 and "ignored" in r.json()
 
 
-def test_admin_endpoints_require_token(env):
+def test_admin_endpoints_require_token(env, monkeypatch):
     client, _ = env
     assert client.get("/reviews").status_code == 401
     assert client.get("/reviews", headers={"X-Admin-Token": "wrong"}).status_code == 401
+    monkeypatch.setenv("ADMIN_TOKEN", "")
+    assert client.get("/reviews", headers={"X-Admin-Token": ""}).status_code == 401
+    assert client.get("/reviews", headers={"X-Admin-Token": "admin"}).status_code == 401
 
 
 def test_full_flow_approve_then_post(env):

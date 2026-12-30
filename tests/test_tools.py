@@ -9,11 +9,13 @@ from tests.test_graph import DIFF
 
 
 def test_mcp_server_exposes_the_four_tools():
-    tools = asyncio.run(mcp_server.mcp.list_tools())
+    # MCPServer.list_tools() in mcp>=2.2 requires a running server context; use the
+    # internal _tool_manager directly which is synchronous and doesn't need an event loop.
+    tools = mcp_server.mcp._tool_manager.list_tools()
     assert {t.name for t in tools} == {"get_pr_diff", "read_file", "run_tests", "post_review_comment"}
     by_name = {t.name: t for t in tools}
-    assert set(by_name["post_review_comment"].input_schema["required"]) >= {"owner", "repo", "number",
-                                                                            "path", "line", "body"}
+    assert set(by_name["post_review_comment"].parameters["required"]) >= {"owner", "repo", "number",
+                                                                          "path", "line", "body"}
 
 
 def test_mcp_run_tests_tool_refuses_paths_outside_workdir(tmp_path, monkeypatch):
@@ -31,6 +33,42 @@ def test_run_tests_passes_and_fails(tmp_path, monkeypatch):
     (repo / "test_bad.py").write_text("def test_bad():\n    assert 1 + 1 == 3\n")
     result = run_tests(str(repo))
     assert result["status"] == "failed" and "test_bad" in result["output"]
+
+
+def test_run_tests_strips_api_keys_from_subprocess_env(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("REVIEW_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret-test-value")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret_test_value")
+    monkeypatch.setenv("CUSTOM_SECRET", "super-secret")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "test_env.py").write_text(
+        "import os\n"
+        "def test_no_secrets():\n"
+        "    assert 'ANTHROPIC_API_KEY' not in os.environ\n"
+        "    assert 'GITHUB_TOKEN' not in os.environ\n"
+        "    assert 'CUSTOM_SECRET' not in os.environ\n"
+    )
+
+    seen_envs = []
+    real_run = subprocess.run
+
+    def spy_run(*args, **kwargs):
+        seen_envs.append(kwargs.get("env"))
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy_run)
+    result = run_tests(str(repo))
+    assert result["status"] == "passed", result["output"]
+    assert len(seen_envs) == 1
+    assert seen_envs[0] is not None
+    assert set(seen_envs[0].keys()) <= {"PATH", "SYSTEMROOT", "LANG"}
+    assert "ANTHROPIC_API_KEY" not in seen_envs[0]
+    assert "GITHUB_TOKEN" not in seen_envs[0]
+    assert "CUSTOM_SECRET" not in seen_envs[0]
 
 
 def test_diff_parsing_and_numbering():

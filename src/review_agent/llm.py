@@ -1,9 +1,10 @@
 """A small, explicit Claude tool-calling loop.
 
 Each agent gets a set of tools plus a special `submit_result` tool whose input
-schema is the agent's Pydantic output model. `tool_choice={"type": "any"}`
-forces Claude to call *some* tool every turn, so the loop always ends with a
-validated, typed result (or an error that LangGraph's retry policy catches).
+schema is the agent's Pydantic output model. `tool_choice={"type": "auto"}`
+allows Claude to think and call tools naturally; if the model stops without
+calling a tool, the loop reminds it to call `submit_result` within the turn
+budget (or raises an error that LangGraph's retry policy catches).
 """
 
 from __future__ import annotations
@@ -14,10 +15,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+# pyrefly: ignore[missing-import]
 import anthropic
+# pyrefly: ignore[missing-import]
 from pydantic import BaseModel, ValidationError
 
-DEFAULT_MODEL = os.environ.get("REVIEW_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = os.environ.get("REVIEW_MODEL", "claude-sonnet-5-5")
 SUBMIT_TOOL = "submit_result"
 MAX_TOOL_RESULT_CHARS = 20_000
 
@@ -25,8 +28,7 @@ MAX_TOOL_RESULT_CHARS = 20_000
 # publishing cost numbers, or override with REVIEW_PRICE_PER_MTOK="input,output".
 PRICES_PER_MTOK: dict[str, tuple[float, float]] = {
     "claude-haiku-4-5-20251001": (1.0, 5.0),
-    "claude-sonnet-4-5": (3.0, 15.0),
-    "claude-sonnet-4-5-20250514": (3.0, 15.0),
+    "claude-sonnet-5-5": (2.0, 10.0),
 }
 
 T = TypeVar("T", bound=BaseModel)
@@ -34,6 +36,14 @@ T = TypeVar("T", bound=BaseModel)
 
 class AgentLoopError(RuntimeError):
     """The model did not produce a valid result within the turn budget."""
+
+
+class ModelRefusalError(RuntimeError):
+    """The model refused the request.
+
+    Intentionally does not inherit from AgentLoopError so LangGraph's retry
+    policy will not retry a refusal.
+    """
 
 
 @dataclass
@@ -95,7 +105,7 @@ def run_tool_loop(
     client: Any = None,
     model: str | None = None,
     max_turns: int = 8,
-    max_tokens: int = 4096,
+    max_tokens: int = 16000,
 ) -> tuple[T, dict]:
     """Run Claude with tools until it calls `submit_result`. Returns (parsed_output, usage)."""
     client = client or anthropic.Anthropic()
@@ -122,13 +132,18 @@ def run_tool_loop(
             system=system_payload,
             messages=messages,
             tools=tool_specs,
-            tool_choice={"type": "any"},
+            tool_choice={"type": "auto"},
         )
         usage["input_tokens"] += response.usage.input_tokens
         usage["output_tokens"] += response.usage.output_tokens
         usage["cache_read_tokens"] += getattr(response.usage, "cache_read_input_tokens", 0) or 0
         usage["cache_creation_tokens"] += getattr(response.usage, "cache_creation_input_tokens", 0) or 0
         usage["llm_calls"] += 1
+
+        if response.stop_reason == "refusal":
+            raise ModelRefusalError("Model refused the request (stop_reason='refusal')")
+
+        # Preserve all assistant content blocks unchanged (including thinking blocks).
         messages.append({"role": "assistant", "content": response.content})
 
         results = []
@@ -157,8 +172,6 @@ def run_tool_loop(
         if not results:
             if response.stop_reason == "max_tokens":
                 raise AgentLoopError("Response hit max_tokens before calling a tool")
-            if response.stop_reason == "end_turn":
-                raise AgentLoopError("Model returned end_turn without calling any tool")
             messages.append({"role": "user", "content": f"Call {SUBMIT_TOOL} with your answer."})
         else:
             messages.append({"role": "user", "content": results})

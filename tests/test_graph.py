@@ -126,3 +126,32 @@ def test_summarizer_drops_comments_on_unchanged_files(path):
     })
     out = build_graph(Deps(workspace=LocalWorkspace(diff=DIFF), client=client, dry_run=True)).invoke({})
     assert [c["path"] for c in out["review"]["comments"]] == ["app/db.py"]
+
+
+def test_planner_uses_default_max_tokens_and_refusal_is_not_retried():
+    from types import SimpleNamespace
+
+    from review_agent.llm import ModelRefusalError
+
+    client = scripted_client()
+    build_graph(Deps(workspace=LocalWorkspace(diff=DIFF), client=client, dry_run=True)).invoke({})
+    planner_call = next(c for c in client.calls if "planning agent" in _sys_text(c))
+    assert planner_call["max_tokens"] == 16000
+    assert planner_call["tool_choice"] == {"type": "auto"}
+
+    calls = 0
+
+    def refusing_create(**kwargs):
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="refused")],
+            stop_reason="refusal",
+            usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+        )
+
+    refusing_client = SimpleNamespace(messages=SimpleNamespace(create=refusing_create))
+    graph = build_graph(Deps(workspace=LocalWorkspace(diff=DIFF), client=refusing_client, dry_run=True))
+    with pytest.raises(ModelRefusalError):
+        graph.invoke({})
+    assert calls == 1

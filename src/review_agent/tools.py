@@ -3,6 +3,10 @@
 Running a pull request's tests means executing code from that pull request.
 Only point this at checkouts inside REVIEW_WORKDIR, and run the agent inside a
 container (see Dockerfile) so untrusted code can't reach the host.
+
+NOTE: Passing only PATH, SYSTEMROOT, and LANG to the subprocess is NOT a
+sandbox. Test code still runs with the same OS permissions and may reach secrets
+through the parent process or files on disk.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import tempfile
 from pathlib import Path
 
 MAX_OUTPUT_CHARS = 8_000
+_SUBPROCESS_ENV_KEYS = ("PATH", "SYSTEMROOT", "LANG")
 
 # Default workdir: prefer an env var; fall back to a deterministic temp subdir
 # so tests can run without configuring the environment.
@@ -25,7 +30,12 @@ def allowed_root() -> str:
 
 
 def run_tests(repo_path: str, test_path: str | None = None, timeout: int = 180) -> dict:
-    """Run pytest in `repo_path` and return exit code plus (truncated) output."""
+    """Run pytest in `repo_path` and return exit code plus (truncated) output.
+
+    Passes only PATH, SYSTEMROOT, and LANG to the subprocess. This reduces
+    accidental env leakage but is NOT a sandbox: test code can still reach
+    secrets through the parent process or files on disk.
+    """
     root = allowed_root()
     repo = str(Path(repo_path).resolve())
     if not (repo == root or repo.startswith(root + os.sep)):
@@ -43,9 +53,10 @@ def run_tests(repo_path: str, test_path: str | None = None, timeout: int = 180) 
         if not (target == repo or target.startswith(repo + os.sep)):
             return {"status": "refused", "exit_code": None, "output": "test_path escapes repo_path"}
         cmd.append(target)
+    env = {k: os.environ[k] for k in _SUBPROCESS_ENV_KEYS if k in os.environ}
     try:
         proc = subprocess.run(  # noqa: S603
-            cmd, cwd=repo, capture_output=True, text=True, timeout=timeout, check=False
+            cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired:
         return {"status": "timeout", "exit_code": None, "output": f"Tests exceeded {timeout}s"}
